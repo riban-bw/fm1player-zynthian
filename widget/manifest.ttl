@@ -1,0 +1,9 @@
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix zyngui: <http://zynthian.org/ns/lv2/zyngui#> .
+
+<urn:fm1player:lv2> ui:ui <http://zynthian.org/plugins/zyngui/user/fm1player#fm1player> .
+
+<http://zynthian.org/plugins/zyngui/user/fm1player#fm1player>
+	a zyngui:widget ;
+	ui:binary <zynthian_widget_fm1player.py> ;
+	zyngui:apiVersion 1 .

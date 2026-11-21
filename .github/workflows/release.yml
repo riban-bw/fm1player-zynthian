@@ -1,0 +1,48 @@
+name: Build and Release FM1Player
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git lv2-dev python3-pil python3-fonttools
+
+      - name: Build all cores and LV2 bundle
+        run: sh build.sh
+
+      - name: Package LV2 bundle, widget, corresponding source, and license
+        run: |
+          sh scripts/collect_sources.sh
+          mkdir -p release-assets/pkg
+          cp -r build/fm1player.lv2 release-assets/pkg/
+          cp -r widget release-assets/pkg/
+          cp LICENSE release-assets/pkg/LICENSE.txt
+          cp SOURCE.txt release-assets/pkg/SOURCE.txt
+          tar -C release-assets/pkg -czf release-assets/fm1player-aarch64.lv2.tar.gz .
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/fm1player-aarch64.lv2.tar.gz
+            release-assets/fm1player-corresponding-source.tar.gz
+            release-assets/LICENSE.txt
+          body: |
+            ### FM1Player (${{ github.ref_name }})
+            - **Pre-built Zynthian Package (`aarch64`):** `fm1player-aarch64.lv2.tar.gz` (contains `fm1player.lv2` with all 9 `.fm1core` firmwares, `widget/`, `LICENSE.txt`, and `SOURCE.txt`).
+            - **GPL-3.0 Corresponding Source:** `fm1player-corresponding-source.tar.gz` and `LICENSE.txt` contain the exact source snapshots and license texts for FM1Player and all pinned upstream repositories used in this build.

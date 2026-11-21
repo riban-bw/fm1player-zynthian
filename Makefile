@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ronald Summers and contributors
+# FM1Player: an LV2 instrument that plays FM-1 firmware cores (*.fm1core) on Zynthian (Debian trixie, aarch64).
+#   make                      fm1player.so
+#   make bundle               build/fm1player.lv2/ (the .so, the two .ttl files and cores/ with the *.fm1core
+#                             from ./cores, which build_cores.sh fills)
+#   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen
+# LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev)
+CC      ?= cc
+LV2_INC ?= /usr/include
+CFLAGS  ?= -O2
+CFLAGS  += -fPIC -fvisibility=hidden -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I. -I$(LV2_INC)
+
+fm1player.so: fm1player_lv2.c fm1core.h fm1player.map
+	$(CC) $(CFLAGS) -shared -Wl,--version-script=fm1player.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
+
+bundle: fm1player.so manifest.ttl gen_ttl.py
+	rm -rf build/fm1player.lv2 && mkdir -p build/fm1player.lv2/cores
+	cp fm1player.so manifest.ttl build/fm1player.lv2/
+	cp cores/*.fm1core build/fm1player.lv2/cores/
+	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
+
+test: fm1player.so test/harness.c
+	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/harness test/harness.c -ldl -lm
+	cd test && ./harness ../fm1player.so
+
+clean:
+	rm -f fm1player.so test/harness
+	rm -rf build
+
+.PHONY: bundle test clean

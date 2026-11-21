@@ -1,0 +1,9 @@
+/build/
+/cores/
+/cores-build/
+/fm1vst-src/
+/extra-src/
+/release-assets/
+*.so
+*.o
+test/harness
