@@ -64,7 +64,7 @@ Run these in the SSH session, in `/root/fm1player`.
 4. Install the widget. Where it goes depends on the Zynthian version.
 
    **Vangelis**: the widget file goes in the user widgets directory:
-
+        mkdir -p /zynthian/zynthian-ui/zyngui/widgets_user
         cp widget/zynthian_widget_fm1player.py /zynthian/zynthian-ui/zyngui/widgets_user/
 
    **Tomita**: the widget file and its manifest go in their own directory:
