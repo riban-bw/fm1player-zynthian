@@ -31,6 +31,7 @@ jobs:
           cp -r build/fm1player.lv2 release-assets/pkg/
           cp -r widget release-assets/pkg/
           cp LICENSE release-assets/pkg/LICENSE.txt
+          cp NOTICE release-assets/pkg/NOTICE
           cp SOURCE.txt release-assets/pkg/SOURCE.txt
           tar -C release-assets/pkg -czf release-assets/fm1player-aarch64.lv2.tar.gz .
 
@@ -44,5 +45,5 @@ jobs:
             release-assets/LICENSE.txt
           body: |
             ### FM1Player (${{ github.ref_name }})
-            - **Pre-built Zynthian Package (`aarch64`):** `fm1player-aarch64.lv2.tar.gz` (contains `fm1player.lv2` with all 9 `.fm1core` firmwares, `widget/`, `LICENSE.txt`, and `SOURCE.txt`).
+            - **Pre-built Zynthian Package (`aarch64`):** `fm1player-aarch64.lv2.tar.gz` (contains `fm1player.lv2` with all 9 `.fm1core` firmwares, `widget/`, `LICENSE.txt`, `NOTICE`, and `SOURCE.txt`).
             - **GPL-3.0 Corresponding Source:** `fm1player-corresponding-source.tar.gz` and `LICENSE.txt` contain the exact source snapshots and license texts for FM1Player and all pinned upstream repositories used in this build.
