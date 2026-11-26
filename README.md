@@ -63,19 +63,21 @@ Run these in the SSH session, in `/root/fm1player`.
 
 4. Install the widget. Where it goes depends on the Zynthian version.
 
+   **Tomita**: copy the `widget/` directory (containing `zynthian_widget_fm1player.py` and `manifest.ttl`) into `/zynthian/zynthian-plugins/lv2/`:
+
+        cp -r widget /zynthian/zynthian-plugins/lv2/
+
+   *(Note: If you extract the pre-built release archive `fm1player-aarch64.lv2.tar.gz` directly into `/zynthian/zynthian-plugins/lv2/`, `widget/` is already unpacked there automatically—no extra copy step is needed.)*
+
    **Vangelis**: the widget file goes in the user widgets directory:
+
         mkdir -p /zynthian/zynthian-ui/zyngui/widgets_user
         cp widget/zynthian_widget_fm1player.py /zynthian/zynthian-ui/zyngui/widgets_user/
-
-   **Tomita**: the widget file and its manifest go in their own directory:
-
-        mkdir -p /zynthian/zynthian-plugins/lv2-widgets/fm1player-zyngui.lv2
-        cp widget/zynthian_widget_fm1player.py widget/manifest.ttl /zynthian/zynthian-plugins/lv2-widgets/fm1player-zyngui.lv2/
 
 5. Enable the plugin in Webconf -> Engines, restart the UI, and add "FM1Player" as an instrument in a chain.
 
 To change the set of firmwares later, run `sh build.sh` again with the names you want (it replaces what was built before),
-then repeat steps 3 and 4 (the plugin bundle only; the widget does not change). The Firmware port's list is made from
+then repeat step 3 (the plugin bundle only; the widget does not change). The Firmware port's list is made from
 `cores/` when the bundle is built; the cores are listed in alphabetical order, so adding or removing one can shift the
 numbers of the others in saved snapshots.
 
