@@ -9,6 +9,11 @@ ZEN-1 (FM1VST has recipes for about 30 more). All nine have been tested on a Zyn
 Licence: GPL-3.0-only (`fm1core.h` is FM1VST's, GPL-3.0-only). See LICENSE and NOTICE.
 For the Zynthian developers: ZYNTHIAN-DEVELOPERS.md.
 
+The source contains no firmware: the build scripts download each firmware from its author's own repository at a pinned
+commit and build it. The GitHub releases (and the zynthian package, which installs them) are built that way by the CI
+workflow, with all nine cores: each release carries the cores' corresponding source (`fm1player-firmware-sources.tar.xz`,
+listed with their commits in `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
+
 FM1VST itself is a macOS plugin (JUCE). Its firmware cores are plain C behind a small C ABI, so this plugin loads
 them directly and drives the device clock the way FM1VST's engine does (`engine/device.cpp`), with no JUCE.
 
@@ -22,8 +27,17 @@ them directly and drives the device clock the way FM1VST's engine does (`engine/
 | `build_cores.sh` | builds ChoralRoot, CoralFlower, Felucca, FMini and GR!MM on Linux from FM1VST's recipes into `cores/` |
 | `build_extra_cores.sh`, `webcore/`, `zen1core/` | build Echofield, Mutable Dreams, Vector37 and ZEN-1 from their own repositories (small adapters over their emulators / firmware apps) |
 | `gen_ttl.py`, `manifest.ttl`, `fm1player.map` | the LV2 bundle description (the .ttl lists the cores found in `cores/`) |
-| `widget/zynthian_widget_fm1player.py`, `widget/manifest.ttl` | the Zynthian widget (the whole control-view canvas, like the Zen-1 widget) and its widget manifest |
+| `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the Zynthian widget (the whole control-view canvas, like the Zen-1 widget) and its help page, declared in `manifest.ttl` (`zyngui:widget`) and copied into the bundle |
+| `VERSION` | the plugin version (X.Y.Z; `lv2:minorVersion` / `lv2:microVersion` in the .ttl; release tags are `vX.Y.Z`) |
 | `test/harness.c`, `test/test_widget.py` | host tests |
+| `.github/workflows/build.yml` | CI: builds the bundle with all the cores for x86_64 and arm64 (Debian trixie) and runs the host test on every push; publishes the `latest` prerelease (default branch) and `vX.Y.Z` releases |
+| `tools/firmware_sources.sh` | `SOURCES.txt` and the firmware source tarball of a release |
+| `package/`, `tools/package_pr.py` | the zynthian package (catalog [zynthian-packages](https://github.com/zynthian/zynthian-packages), Plugins/FM1Player) and the tool that sets a release in it and sends it to the catalog |
+
+## Install from webconf
+
+Install the **FM1Player** package (Plugins) in webconf -> Software -> Packages: it installs the CI bundle, with the nine
+firmwares, and enables the plugin. Add "FM1Player" as an instrument in a chain. To build it yourself instead, read on.
 
 ## Copy the package to the Zynthian and unpack it
 
@@ -57,33 +71,25 @@ Run these in the SSH session, in `/root/fm1player`.
         sh build.sh --list                # the names: choralroot coralflower felucca fmini grimm
                                           #            echofield mutabledreams vector37 zen1
 
-3. Install the plugin:
+3. Install the plugin (the bundle has the widget and its help page in it):
 
+        rm -rf /zynthian/zynthian-plugins/lv2/fm1player.lv2
         cp -r build/fm1player.lv2 /zynthian/zynthian-plugins/lv2/
 
-4. Install the widget. Where it goes depends on the Zynthian version.
-
-   **Tomita**: copy the `widget/` directory (containing `zynthian_widget_fm1player.py` and `manifest.ttl`) into `/zynthian/zynthian-plugins/lv2/`:
-
-        cp -r widget /zynthian/zynthian-plugins/lv2/
-
-   *(Note: If you extract the pre-built release archive `fm1player-aarch64.lv2.tar.gz` directly into `/zynthian/zynthian-plugins/lv2/`, `widget/` is already unpacked there automatically—no extra copy step is needed.)*
-
-   **Vangelis**: the widget file goes in the user widgets directory:
-
-        mkdir -p /zynthian/zynthian-ui/zyngui/widgets_user
-        cp widget/zynthian_widget_fm1player.py /zynthian/zynthian-ui/zyngui/widgets_user/
-
-5. Enable the plugin in Webconf -> Engines, restart the UI, and add "FM1Player" as an instrument in a chain.
+4. The first time: enable the plugin in Webconf -> Engines, restart the UI, and add "FM1Player" as an instrument in a chain.
 
 To change the set of firmwares later, run `sh build.sh` again with the names you want (it replaces what was built before),
-then repeat step 3 (the plugin bundle only; the widget does not change). The Firmware port's list is made from
+then repeat step 3. The Firmware port's list is made from
 `cores/` when the bundle is built; the cores are listed in alphabetical order, so adding or removing one can shift the
 numbers of the others in saved snapshots.
 
 Cores are looked for in `$FM1_CORES`, then `<bundle>/cores`, then `~/.fm1player/cores`.
 
 ## Playing it
+
+The controls come in six pages of four (LV2 port groups): Main (Firmware, Select, Presets, Algorithm), Knobs
+(Knob 1..4), Mode (FX, SEL, ENV, LFO), Edit (EDIT, GLO, HOME, SAVE), Play (ARP, SEQ, PLAY, REC) and Keys (OCT-, OCT+,
+Notes as keys, Level).
 
 - **Firmware**: which core runs. Changing it saves the old core's flash and powers the new one on (a second or two of silence).
 - **Notes as keys**: off (default): MIDI goes to the firmware's own MIDI input, as on the unit over USB (its NOTES IN setting

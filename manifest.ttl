@@ -1,7 +1,17 @@
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix zyngui: <http://zynthian.org/ns/lv2/zyngui#> .
+
 <urn:fm1player:lv2>
     a lv2:Plugin ;
     lv2:binary <fm1player.so> ;
-    rdfs:seeAlso <fm1player.ttl> .
+    rdfs:seeAlso <fm1player.ttl> ;
+    ui:ui <http://zynthian.org/zyngui/fm1player> .
+
+<http://zynthian.org/zyngui/fm1player>
+	a zyngui:widget ;
+	ui:binary <zynthian_widget_fm1player.py> ;
+	zyngui:apiVersion 1 ;
+	zyngui:help <zynthian_widget_fm1player.html> .

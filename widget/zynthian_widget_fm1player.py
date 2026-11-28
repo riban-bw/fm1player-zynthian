@@ -12,9 +12,8 @@
 # frame to shared memory, /dev/shm/fm1player_<pid of the plugin's jalv process>; this widget maps that
 # file and paints it on a canvas.
 #
-# Install as <zynthian-ui>/zyngui/widgets_user/zynthian_widget_fm1player.py : the jalv engine looks
-# there for a widget named after the plugin ("FM1Player" -> zynthian_widget_fm1player.py), so no change to
-# zynthian-ui is needed.
+# Installed in the plugin bundle (fm1player.lv2) with its help page (zynthian_widget_fm1player.html), and
+# declared in the bundle's manifest.ttl as a zyngui:widget UI of the plugin.
 # ******************************************************************************
 
 import mmap

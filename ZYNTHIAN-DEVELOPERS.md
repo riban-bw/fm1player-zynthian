@@ -15,12 +15,15 @@ playing.
 | File | |
 | --- | --- |
 | `fm1player_lv2.c`, `fm1player.map`, `Makefile`, `manifest.ttl`, `gen_ttl.py` | the plugin; `gen_ttl.py` writes `fm1player.ttl` from the cores found in `cores/` (the Firmware port's list) |
-| `widget/zynthian_widget_fm1player.py`, `widget/manifest.ttl` | the widget (a `zynthian_widget_base` subclass) and its widget manifest (`zyngui:widget`, apiVersion 1), both copied into the widgets directory |
+| `widget/zynthian_widget_fm1player.py`, `widget/zynthian_widget_fm1player.html` | the widget (a `zynthian_widget_base` subclass) and its help page, copied into the plugin bundle and declared in its `manifest.ttl` (`zyngui:widget`, apiVersion 1, `zyngui:help`) |
+| `.github/`, `tools/`, `package/`, `VERSION` | CI build and releases (with the cores and their sources), the zynthian package (Plugins/FM1Player) |
 | `build.sh`, `build_cores.sh`, `build_extra_cores.sh`, `webcore/`, `zen1core/` | download the firmwares at pinned commits and build each as a `*.fm1core` module; the adapters are small C shims |
 | `fm1core.h` | FM1VST's core interface (ABI 5 / 6), unchanged |
 | `test/` | a host harness (loads the .so as an LV2 host would, plays and switches firmwares, checks audio and the published screen) and a widget test |
 
-No firmware source and no binaries are in the package.
+No firmware source and no binaries are in the source tree. The CI releases of zynthian/fm1player (installed by the
+zynthian package) do contain the nine built cores, with their corresponding source (`fm1player-firmware-sources.tar.xz`
+in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 
 ## How it works
 
@@ -51,8 +54,8 @@ LICENSES/). Trademarks (FM-1, Felucca, Mutable Instruments, DX7) are their owner
 2. **Snapshots.** The biggest gap: a firmware's own sounds and settings live in `~/.fm1player/` and are not part of a Zynthian
    snapshot. Moving the data under Zynthian's user-data folder and adding the LV2 state extension would let snapshots
    restore them.
-3. **Controller pages.** Grouping the ports in the .ttl (Select and Knob 1..4; Algorithm and Presets; the buttons) would
-   give sensible pages on the endless encoders.
+3. **Controller pages.** Done: the ports are in six LV2 port groups of four (Main, Knobs, Mode, Edit, Play, Keys),
+   ordered with `lv2:displayPriority` (`gen_ttl.py`).
 4. **Real-time.** The worker thread has no real-time priority or CPU affinity yet; this is worth tuning on a Pi 4 with the
    heavier firmwares (Mutable Dreams, Echofield).
 5. **More than one instance** would need a private copy of the core's module per instance (what FM1VST does).

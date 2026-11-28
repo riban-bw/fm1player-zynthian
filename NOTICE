@@ -8,7 +8,11 @@ What is in this package
   Ronald Summers and contributors, GPL-3.0-only.
   fm1core.h is the core interface header of FM1VST (https://github.com/Quixotic7/FM1VST, Quixotic7), GPL-3.0-only,
   copied unchanged.
-  No firmware source code and no compiled firmware is in this package.
+  No firmware source code and no compiled firmware is in the source package.
+
+Binary releases (the CI-built fm1player.lv2 bundles, installed by the zynthian package) contain compiled firmware
+cores (cores/*.fm1core), built from the sources listed below at the commits listed in SOURCES.txt (in the bundle).
+Their complete corresponding source is published with each release as fm1player-firmware-sources.tar.xz.
 
 Firmwares: downloaded by the build scripts from their authors' repositories, at pinned commits, onto the user's own
 machine and built there. Each keeps its own licence; the complete terms are in the downloaded trees (LICENSE,

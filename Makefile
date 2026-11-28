@@ -3,7 +3,7 @@
 # FM1Player: an LV2 instrument that plays FM-1 firmware cores (*.fm1core) on Zynthian (Debian trixie, aarch64).
 #   make                      fm1player.so
 #   make bundle               build/fm1player.lv2/ (the .so, the two .ttl files and cores/ with the *.fm1core
-#                             from ./cores, which build_cores.sh fills)
+#                             from ./cores, which build_cores.sh fills), the widget, its help page, LICENSE, NOTICE
 #   make test                 a host harness: loads the .so and one core from ./cores, plays it, checks audio + screen
 # LV2_INC: the directory that holds lv2/ (Debian trixie: apt install lv2-dev)
 CC      ?= cc
@@ -14,10 +14,12 @@ CFLAGS  += -fPIC -fvisibility=hidden -std=gnu11 -Wall -Wextra -Wno-unused-parame
 fm1player.so: fm1player_lv2.c fm1core.h fm1player.map
 	$(CC) $(CFLAGS) -shared -Wl,--version-script=fm1player.map -o $@ fm1player_lv2.c -ldl -lm -lpthread
 
-bundle: fm1player.so manifest.ttl gen_ttl.py
+bundle: fm1player.so manifest.ttl gen_ttl.py VERSION
 	rm -rf build/fm1player.lv2 && mkdir -p build/fm1player.lv2/cores
 	cp fm1player.so manifest.ttl build/fm1player.lv2/
 	cp cores/*.fm1core build/fm1player.lv2/cores/
+	cp widget/zynthian_widget_fm1player.py widget/zynthian_widget_fm1player.html build/fm1player.lv2/
+	cp LICENSE NOTICE build/fm1player.lv2/
 	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
 
 test: fm1player.so test/harness.c

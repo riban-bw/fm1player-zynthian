@@ -1,0 +1,117 @@
+# FM1Player - build the LV2 bundle, with the nine firmware cores, for x86_64 and arm64 (zynthian) on every change.
+#
+# - Each push / pull request: build.sh on native runners, inside Debian trixie (zynthian OS base: same glibc and
+#   libraries as the device), then the host test (test/harness.c). The bundles are kept as workflow artifacts.
+# - Push to the default branch: the bundles are published in the rolling "latest" prerelease (the zynthian package
+#   installs it until there is a release).
+# - Tag vX.Y.Z (must match VERSION): the bundles are published in a release with that name (the zynthian package
+#   installs the release set in package/, see tools/package_pr.py).
+#
+# The bundles contain built firmware cores: each release also carries their corresponding source
+# (fm1player-firmware-sources.tar.xz, the trees build.sh downloaded, listed with their commits in SOURCES.txt
+# inside each bundle) next to LICENSE and NOTICE. See NOTICE.
+
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLUGIN: fm1player
+  SOURCES: fm1player-firmware-sources.tar.xz
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    steps:
+      - name: Build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential cmake git ca-certificates xz-utils \
+            python3 python3-pil python3-fonttools lv2-dev
+      - uses: actions/checkout@v4
+      - name: The tag matches the plugin version
+        if: github.ref_type == 'tag'
+        run: |
+          v="$(cat VERSION)"
+          test "$GITHUB_REF_NAME" = "v$v" || { echo "tag $GITHUB_REF_NAME doesn't match the plugin version v$v (VERSION)"; exit 1; }
+      - name: Build (all firmwares)
+        run: sh build.sh
+      - name: Host test
+        run: make test
+      - name: Check the bundle
+        run: |
+          b="build/$PLUGIN.lv2"
+          ls -la "$b" "$b/cores"
+          for f in manifest.ttl "$PLUGIN.ttl" "$PLUGIN.so" "zynthian_widget_$PLUGIN.py" "zynthian_widget_$PLUGIN.html" \
+                   LICENSE NOTICE; do
+            test -s "$b/$f" || { echo "missing $b/$f"; exit 1; }
+          done
+          grep -qE "zyngui(:|#)widget" "$b/manifest.ttl" || { echo "zyngui:widget not declared"; exit 1; }
+          n=$(ls "$b"/cores/*.fm1core | wc -l)
+          test "$n" -eq "$(sh build.sh --list | wc -w)" || { echo "$n cores built, expected $(sh build.sh --list | wc -w)"; exit 1; }
+      - name: Firmware sources
+        run: |
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            sh tools/firmware_sources.sh "build/$PLUGIN.lv2/SOURCES.txt" "$SOURCES"
+            ls -la "$SOURCES"
+          else
+            sh tools/firmware_sources.sh "build/$PLUGIN.lv2/SOURCES.txt"
+          fi
+          cat "build/$PLUGIN.lv2/SOURCES.txt"
+      - name: Package
+        run: tar -C build -czf "$PLUGIN-lv2-${{ matrix.arch }}.tar.gz" "$PLUGIN.lv2"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN }}-lv2-${{ matrix.arch }}
+          path: ${{ env.PLUGIN }}-lv2-${{ matrix.arch }}.tar.gz
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          name: ${{ env.PLUGIN }}-firmware-sources
+          path: ${{ env.SOURCES }}
+          retention-days: 30
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes *.tar.gz "$SOURCES" \
+              || gh release upload "$GITHUB_REF_NAME" --clobber *.tar.gz "$SOURCES"
+          else
+            # Rolling prerelease with the last build of the default branch
+            gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" \
+              --notes "Last build of ${GITHUB_SHA::7} ($(date -u +%F)). Unpack into the LV2 path: tar -xzf <file> -C /zynthian/zynthian-plugins/lv2. The firmware cores' sources: $SOURCES." \
+              *.tar.gz "$SOURCES"
+          fi
