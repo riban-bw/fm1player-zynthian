@@ -22,12 +22,15 @@ bundle: fm1player.so manifest.ttl gen_ttl.py VERSION
 	cp LICENSE NOTICE build/fm1player.lv2/
 	python3 gen_ttl.py build/fm1player.lv2/fm1player.ttl build/fm1player.lv2/cores
 
-test: fm1player.so test/harness.c
+test: fm1player.so test/harness.c test/test_knobs.c test/mock_core.c
 	$(CC) -O2 -std=gnu99 -Wall -I$(LV2_INC) -o test/harness test/harness.c -ldl -lm
 	cd test && ./harness ../fm1player.so
+	$(CC) -shared -fPIC -I. -o test/mock_core.so test/mock_core.c
+	$(CC) -O2 -std=gnu99 -w -I$(LV2_INC) -o test/test_knobs test/test_knobs.c -ldl
+	cd test && ./test_knobs ../fm1player.so
 
 clean:
-	rm -f fm1player.so test/harness
+	rm -f fm1player.so test/harness test/test_knobs test/mock_core.so
 	rm -rf build
 
 .PHONY: bundle test clean

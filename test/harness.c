@@ -18,8 +18,9 @@
 #include <lv2/atom/util.h>
 #include <lv2/urid/urid.h>
 #include <lv2/midi/midi.h>
+#include <lv2/state/state.h>
 
-#define NPORT 27
+#define NPORT 25
 #define PERIOD 128
 static char *uris[64];
 static LV2_URID map_cb(LV2_URID_Map_Handle h, const char *u)
@@ -61,6 +62,32 @@ static void midi_add(LV2_URID midi_t, uint8_t a, uint8_t b, uint8_t c)
 }
 
 /* the published screen: returns a hash, nonzero-pixel count; writes a PPM */
+/* Choose a firmware and patch the way a host applies a preset: through the LV2 state interface. */
+static const void *st_vals[2];
+static const void *st_get(LV2_State_Handle sh, uint32_t key, size_t *size, uint32_t *type, uint32_t *flags)
+{
+    (void)sh; (void)flags;
+    *size = 4;
+    *type = map_cb(0, LV2_ATOM__Int);
+    return st_vals[key == map_cb(0, "urn:fm1player:lv2#firmware") ? 0 : 1];
+}
+static LV2_State_Status st_put(LV2_State_Handle sh, uint32_t key, const void *v, size_t size, uint32_t type, uint32_t flags)
+{
+    (void)flags; (void)type; (void)size;
+    ((int *)sh)[key == map_cb(0, "urn:fm1player:lv2#firmware") ? 0 : 1] = *(const int *)v;
+    return LV2_STATE_SUCCESS;
+}
+static void choose_preset(const LV2_Descriptor *d, LV2_Handle h, int fw, int patch)
+{
+    const LV2_State_Interface *si = (const LV2_State_Interface *)d->extension_data(LV2_STATE__interface);
+    static int a, b, back[2];
+    a = fw; b = patch;
+    st_vals[0] = &a; st_vals[1] = &b;
+    if (!si) { printf("  FAIL no state interface\n"); return; }
+    si->restore(h, st_get, 0, 0, 0);
+    si->save(h, st_put, back, 0, 0);
+    CHECK(back[0] == fw && back[1] == patch, "state round trip: firmware %d patch %d (saved %d, %d)", fw, patch, back[0], back[1]);
+}
 static uint32_t frame(const char *name, int *nz, uint32_t *seq_out)
 {
     char p[64], o[128];
@@ -134,7 +161,7 @@ int main(int argc, char **argv)
     d->connect_port(h, 0, &midi);
     d->connect_port(h, 1, L);
     d->connect_port(h, 2, R);
-    for (i = 3; i < NPORT; i++) { ctl[i] = (i == 3) ? 0.7f : (i >= 6 && i < 13) ? 64.f : 0.f; d->connect_port(h, i, &ctl[i]); }
+    for (i = 3; i < NPORT; i++) { ctl[i] = (i == 3) ? 0.7f : (i >= 5 && i < 11) ? 64.f : 0.f; d->connect_port(h, i, &ctl[i]); }
     total = (long)(24.0 * rate);
     d->activate(h);
     t0 = now_s();
@@ -147,19 +174,19 @@ int main(int argc, char **argv)
         if (step == 1 && t > 3.7) { midi_add(midi_t, 0x90, 60, 100); step++; }
         if (step == 2 && t > 5.0) { hs[1] = frame("fw0_note", &nz, &seq); step++; }
         if (step == 3 && t > 5.5) { midi_add(midi_t, 0x80, 60, 0); step++; }
-        if (step == 4 && t > 6.0) { ctl[3] = 0.3f; step++; }                              /* Level */
-        if (step == 5 && t > 6.5) { ctl[6] = 66; step++; }                                /* Select +2 */
-        if (step == 6 && t > 7.0) { ctl[13 + 4] = 1; step++; }                            /* Btn EDIT */
-        if (step == 7 && t > 7.3) { ctl[13 + 4] = 0; step++; }
+        if (step == 4 && t > 3.5) { ctl[3] = 0.3f; step++; }                              /* Level */
+        if (step == 5 && t > 6.5) { ctl[5] = 66; step++; }                                /* Select +2 */
+        if (step == 6 && t > 7.0) { ctl[11 + 4] = 1; step++; }                            /* Btn EDIT */
+        if (step == 7 && t > 7.3) { ctl[11 + 4] = 0; step++; }
         if (step == 8 && t > 8.5) { hs[2] = frame("fw0_edit", &nz, &seq); CHECK(hs[2] != hs[1], "a button press changes the screen"); step++; }
-        if (step == 9 && t > 9.0) { ctl[4] = (float)(nfw - 1); step++; }                  /* Firmware: the last core */
+        if (step == 9 && t > 9.0) { choose_preset(d, h, nfw - 1, 0); step++; }                 /* Firmware: the last core, as a preset (LV2 state) */
         if (step == 10 && t > 13.0) { hs[3] = frame("fw_last", &nz, &seq); CHECK(fpdbg(3) == nfw - 1, "switched to core %d (running: %d)", nfw - 1, fpdbg(3)); CHECK(nz > 10000 && hs[3] != hs[2], "the new firmware's screen is published"); step++; }
         if (step == 11 && t > 13.5) { midi_add(midi_t, 0x90, 64, 100); midi_add(midi_t, 0x90, 67, 100); step++; }
         if (step == 12 && t > 15.0) { midi_add(midi_t, 0x80, 64, 0); midi_add(midi_t, 0x80, 67, 0); step++; }
-        if (step == 13 && t > 16.0) { ctl[5] = 1; step++; }                               /* Notes as keys */
+        if (step == 13 && t > 16.0) { ctl[4] = 1; step++; }                               /* Notes as keys */
         if (step == 14 && t > 16.5) { midi_add(midi_t, 0x90, 60, 110); step++; }
         if (step == 15 && t > 18.0) { hs[4] = frame("fw_last_key", &nz, &seq); midi_add(midi_t, 0x80, 60, 0); step++; }
-        if (step == 16 && t > 19.0) { ctl[4] = 0; step++; }                               /* back to core 0 */
+        if (step == 16 && t > 19.0) { choose_preset(d, h, 0, 0); step++; }                         /* back to core 0 */
         if (step == 17 && t > 22.0) { CHECK(fpdbg(3) == 0, "back on core 0 (running: %d)", fpdbg(3)); step++; }
         d->run(h, PERIOD);
         (void)eL; (void)eR;

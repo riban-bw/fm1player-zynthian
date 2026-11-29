@@ -31,6 +31,7 @@
 #include <lv2/atom/util.h>
 #include <lv2/urid/urid.h>
 #include <lv2/midi/midi.h>
+#include <lv2/state/state.h>
 #include "fm1core.h"
 
 #define FP_URI "urn:fm1player:lv2"
@@ -40,19 +41,20 @@
 enum {
     P_MIDI = 0, P_OUT_L, P_OUT_R,
     C_LEVEL,                                            /* the MASTER pot, 0..1 */
-    C_FIRMWARE,                                         /* which core: index into the sorted list of *.fm1core files */
     C_NOTES,                                            /* 0: MIDI goes to the firmware's own MIDI input; 1: notes 53..79 are the panel's keys */
-    C_ENC0,                                             /* 7 endless knobs, as relative ports: SELECT K1..K4 ALGORITHM PRESETS (fp_enc_role maps them) */
-    C_BTN0 = C_ENC0 + 7,                                /* 14 buttons, a rising edge presses */
+    C_ENC0,                                             /* 6 endless knobs, as relative ports: SELECT ALGORITHM K1..K4 (fp_enc_role maps them) */
+    C_BTN0 = C_ENC0 + 6,                                /* 14 buttons, a rising edge presses */
     FP_NPORT = C_BTN0 + FM1P_NB
 };
 #define FP_NCTL (FP_NPORT - C_LEVEL)
-static const uint8_t fp_enc_role[7] = {FM1P_E_SELECT, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4, FM1P_E_ALGO, FM1P_E_PRESETS};
+/* The firmware and the patch are not ports: a bank/preset (LV2 state) sets them, see fp_state_save/fp_state_restore. */
+static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
 
 /* ---------------------------------------------------- host -> worker queue --- */
 typedef struct { uint8_t kind; uint8_t a; int32_t v; } fp_cmd_t;
 enum { K_MIDI, K_ENC, K_BTN, K_MASTER, K_KEY, K_ALLOFF };
 #define CQ 1024u
+#define FP_STEP_MS 30u                                   /* device ms between track steps, and the default for a firmware not listed in fp_start */
 static fp_cmd_t fp_q[CQ];
 static uint32_t fp_qw, fp_qr;                            /* single producer (audio), single consumer (worker) */
 static void fp_push(uint8_t kind, uint8_t a, int32_t v)
@@ -75,7 +77,8 @@ static volatile uint32_t fp_underruns;
 static volatile int fp_stop;
 static pthread_t fp_thr;
 static int fp_run_flag, fp_instances;
-static volatile int fp_want = -1;                        /* the Firmware port's value (audio -> worker), -1: not yet */
+static volatile int fp_preset_want;                      /* the patch's number = steps from power-on (set by the preset state) */
+static volatile int fp_want = -1;                        /* the firmware: index into the sorted list of *.fm1core files (set by the preset state), -1: not yet */
 
 /* ------------------------------------------------------------ core list --- */
 static char fp_cores_dir[600];
@@ -223,7 +226,67 @@ typedef struct {
     uint32_t keys_held;                                  /* panel keys held through the Notes port's mode 1 */
     uint32_t btn_held, btn_release[FM1P_NB];
     uint32_t saved_dirty;
+    int32_t preset_at;                                   /* the Presets knob steps already given since this power-on */
+    uint32_t preset_next;                                /* device ms of the next step */
+    int keeps_patch;                                     /* this firmware's flash remembers the patch it was left on */
+    int tracks, track;                                   /* tracks the Algorithm knob selects (GR!MM: 4), and the selected one */
+    int32_t pos[8];                                      /* each track's own Presets index (preset_at is the selected one's) */
+    int32_t track_pending;                               /* Algorithm detents still to give, 30 ms apart */
+    uint32_t track_next;
+    uint32_t step_ms;                                    /* device ms between Presets steps for this firmware */
+    uint32_t quiet_ms;                                   /* device ms to wait after a move is done before the next one (0: none) */
+    uint32_t boot_ms;                                    /* device ms after power-on before the first Presets step */
+    int32_t hold;                                        /* after a track change: the Presets value to leave alone until it changes (-1: none) */
 } fp_dev_t;
+
+#define FP_BOOT_MS 3500u                                 /* Presets steps sent while the firmware boots are lost: start after this */
+
+/* Where each firmware's Presets list stands at power-on, and whether its flash remembers the patch it was left on (both
+ * measured). The plugin counts the patch as the index it has stepped the Presets knob to. START is the index of the factory
+ * patch the firmware powers on with (CoralFlower: patch 005 = index 4; ChoralRoot: position 1). KEEPS: the flash keeps the
+ * patch it was left on, so the plugin saves its index next to the flash (flash.bin.pos) and starts from that when a flash
+ * exists. TRACKS: GR!MM has four tracks, selected with the Algorithm knob (T1..T4, no wrap), and the Presets knob loads into
+ * the selected one, each with its own position; the plugin follows the track and keeps a position for each. The other
+ * firmwares are not measured: index 0 is assumed. */
+static const struct { const char *id; int start; int keeps; int tracks; uint32_t step_ms; uint32_t quiet_ms; uint32_t boot_ms; } fp_start[] = {
+    {"fmini", 0, 1, 0, 6, 0, 3500},          {"felucca", 0, 1, 0, 6, 0, 1500},       {"coralflower", 4, 1, 0, 6, 0, 1000},
+    {"choralroot", 1, 0, 0, 6, 0, 3500},     {"grimm", 0, 0, 4, 6, 0, 2500},         {"mutabledreams", 0, 0, 0, 2, 0, 1000},
+    {"zen1", 0, 0, 0, 70, 1200, 1000},       {"vector37", 0, 0, 0, 6, 0, 2000},      {"echofield", 0, 0, 0, 12, 0, 1000}};
+/* How fast a firmware takes the Presets steps, measured on each core (a move forward and back, up to the longest list, matched
+ * a 30 ms reference): every firmware takes a step per ms except Echofield (6 ms; 5 drops steps) and ZEN-1 (60 ms; it also drops
+ * any step that comes 450..950 ms after the last, its scene crossfade, so a finished move is followed by a quiet_ms pause).
+ * step_ms is 2 to 3 times the measured limit. boot_ms is the shortest power-on wait that still counted every step (FMini 3000,
+ * GR!MM 1500, Vector37 1000, Felucca 500, the rest any), plus about 500 ms. */
+static int fp_core_info(const char *id, int *start, int *tracks, uint32_t *step_ms, uint32_t *quiet_ms, uint32_t *boot_ms)
+{
+    unsigned i;
+    *step_ms = FP_STEP_MS;
+    *quiet_ms = 0;
+    *boot_ms = FP_BOOT_MS;
+    for (i = 0; i < sizeof fp_start / sizeof fp_start[0]; i++)
+        if (!strcmp(id, fp_start[i].id)) {
+            *start = fp_start[i].start;
+            *tracks = fp_start[i].tracks;
+            *step_ms = fp_start[i].step_ms;
+            *quiet_ms = fp_start[i].quiet_ms;
+            *boot_ms = fp_start[i].boot_ms;
+            return fp_start[i].keeps;
+        }
+    return 0;
+}
+static void fp_pos_path(const fp_dev_t *d, char *out, size_t n) { snprintf(out, n, "%s.pos", d->flash_path); }
+static void fp_pos_save(const fp_dev_t *d)
+{
+    char p[900];
+    FILE *f;
+    if (!d->keeps_patch)
+        return;
+    fp_pos_path(d, p, sizeof p);
+    if ((f = fopen(p, "w"))) {
+        fprintf(f, "%d\n", (int)d->preset_at);
+        fclose(f);
+    }
+}
 
 static int fp_master = 716;                              /* the last Level, re-applied to each core as it boots */
 
@@ -234,8 +297,10 @@ static void fp_dev_close(fp_dev_t *d)
             d->c->flash_sync();
         if (d->c->shutdown)
             d->c->shutdown();                            /* (the flash as the emulator's exit would leave it) */
-        if (d->c->flash_dirty && d->c->flash_dirty() != d->saved_dirty)
+        if (d->c->flash_dirty && d->c->flash_dirty() != d->saved_dirty) {
             fp_flash_save(d->c, d->flash_path);
+            fp_pos_save(d);
+        }
     }
     if (d->dl)
         dlclose(d->dl);
@@ -266,7 +331,21 @@ static int fp_dev_open(fp_dev_t *d, int idx)
         return 0;
     }
     fp_flash_path(fp_core_id[idx], d->flash_path, sizeof d->flash_path);
+    d->keeps_patch = fp_core_info(fp_core_id[idx], &d->preset_at, &d->tracks, &d->step_ms, &d->quiet_ms, &d->boot_ms);
+    d->hold = -1;
+    d->preset_next = d->boot_ms;
     f = fopen(d->flash_path, "rb");                      /* stage the saved flash (none: a fresh, erased one) */
+    if (f && d->keeps_patch) {                           /* the patch the flash will come up on */
+        char p[900];
+        FILE *pf;
+        fp_pos_path(d, p, sizeof p);
+        if ((pf = fopen(p, "r"))) {
+            int v;
+            if (fscanf(pf, "%d", &v) == 1 && v >= 0 && v < 1000)
+                d->preset_at = v;
+            fclose(pf);
+        }
+    }
     {
         uint8_t *buf = f ? (uint8_t *)malloc(d->c->flash_size) : 0;
         size_t n = f && buf ? fread(buf, 1, d->c->flash_size, f) : 0;
@@ -294,7 +373,9 @@ static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
         d->c->midi_in((uint32_t)c->v);
         break;
     case K_ENC:
-        if (c->a < FM1P_NE - 1)
+        if (d->tracks > 1 && c->a == FM1P_E_ALGO)
+            d->track_pending += c->v;                    /* (given 30 ms apart in fp_run_ms, which follows the track) */
+        else if (c->a < FM1P_NE - 1)
             p->enc[p->enc_id[c->a]] += c->v * p->enc_dir[c->a];
         break;
     case K_BTN:
@@ -330,11 +411,44 @@ static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
     }
 }
 
+static void fp_dbg(const char *what, float v);
 static void fp_run_ms(fp_dev_t *d)                       /* engine/device.cpp Device::run_ms */
 {
     const fm1core_t *c = d->c;
     const uint32_t ms = d->ms++;
     int frame;
+    {   /* the Presets knob: one step per FP_STEP_MS of device time. The firmware takes one step per tick however big a turn
+         * is, and drops steps that come closer than ~16 ms, so a burst would land on a different patch each time. */
+        fm1panel_t *p = c->panel;
+        int32_t want = fp_preset_want;
+        if (d->track_pending) {                          /* the Algorithm knob selects the track: it goes first */
+            if ((int32_t)(ms - d->track_next) >= 0) {
+                int dir = d->track_pending > 0 ? 1 : -1, nt = d->track + dir;
+                d->track_pending -= dir;
+                p->enc[p->enc_id[FM1P_E_ALGO]] += dir * p->enc_dir[FM1P_E_ALGO];
+                if (nt >= 0 && nt < d->tracks) {         /* (the firmware stops at the ends) */
+                    d->pos[d->track] = d->preset_at;
+                    d->track = nt;
+                    d->preset_at = d->pos[nt];
+                    d->hold = want;                      /* the new track keeps its patch until the Presets value changes */
+                }
+                d->track_next = ms + FP_STEP_MS;
+                if ((int32_t)(d->preset_next - ms) < (int32_t)FP_STEP_MS)   /* (the Presets steps wait for the track to settle) */
+                    d->preset_next = ms + FP_STEP_MS;
+            }
+        } else {
+            if (d->hold >= 0 && want != d->hold)
+                d->hold = -1;
+            if (d->hold < 0 && want != d->preset_at && (int32_t)(ms - d->preset_next) >= 0) {
+                int dir = want > d->preset_at ? 1 : -1;
+                p->enc[p->enc_id[FM1P_E_PRESETS]] += dir * p->enc_dir[FM1P_E_PRESETS];
+                d->preset_at += dir;
+                d->preset_next = ms + (d->preset_at == want && d->quiet_ms ? d->quiet_ms : d->step_ms);
+                fp_dbg("preset step: now at (device ms in next line)", (float)d->preset_at);
+                fp_dbg("  device ms", (float)ms);
+            }
+        }
+    }
     c->tick(ms);
     frame = ms == 0 || ms - d->last_frame >= 15u;
     if (frame) {
@@ -404,6 +518,7 @@ static void *fp_worker(void *arg)
                 if (d.c->flash_dirty && d.c->flash_dirty() != d.saved_dirty) {
                     d.saved_dirty = d.c->flash_dirty();
                     fp_flash_save(d.c, d.flash_path);
+                    fp_pos_save(&d);
                 }
             }
             continue;
@@ -424,7 +539,7 @@ static void *fp_worker(void *arg)
 #define FP_TRIM 2.0f                                     /* +6 dB: the device's line level sits low next to Zynthian's other synths */
 typedef struct {
     LV2_URID_Map *map;
-    LV2_URID midi_ev;
+    LV2_URID midi_ev, k_fw, k_patch, t_int;
     const LV2_Atom_Sequence *in;
     float *out[2];
     const float *cp[FP_NCTL];
@@ -497,6 +612,9 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
     if (!fp_ncores)
         fprintf(stderr, "fm1player: no *.fm1core in $FM1_CORES, %s/cores or ~/.fm1player/cores: silent\n", z->bundle);
     z->midi_ev = z->map->map(z->map->handle, LV2_MIDI__MidiEvent);
+    z->k_fw = z->map->map(z->map->handle, FP_URI "#firmware");
+    z->k_patch = z->map->map(z->map->handle, FP_URI "#patch");
+    z->t_int = z->map->map(z->map->handle, LV2_ATOM__Int);
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
     fp_instances = 1;
     fp_want = -1;
@@ -525,6 +643,20 @@ static void fp_activate(LV2_Handle h)
     }
 }
 
+static int fp_dbg_fd = -2;                              /* set FM1_DEBUG=1: /tmp/fm1player_ports.log, one line per Firmware/Presets change */
+static void fp_dbg(const char *what, float v)
+{
+    char b[96];
+    struct timespec t;
+    int n;
+    if (fp_dbg_fd == -2)
+        fp_dbg_fd = getenv("FM1_DEBUG") ? open("/tmp/fm1player_ports.log", O_WRONLY | O_CREAT | O_APPEND, 0644) : -1;
+    if (fp_dbg_fd < 0)
+        return;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    n = snprintf(b, sizeof b, "%ld.%03ld %s = %g\n", (long)t.tv_sec, t.tv_nsec / 1000000, what, (double)v);
+    if (write(fp_dbg_fd, b, (size_t)n) < 0) {}
+}
 static void fp_controls(fp_t *z)
 {
     int i;
@@ -536,11 +668,6 @@ static void fp_controls(fp_t *z)
         if (i == 0) {                                    /* Level -> the MASTER pot */
             if (!z->have_last || v != z->last[0])
                 fp_push(K_MASTER, 0, (int32_t)(fminf(1.0f, fmaxf(0.0f, v)) * 1023.0f + 0.5f));
-        } else if (i == C_FIRMWARE - C_LEVEL) {
-            int w = (int)lrintf(v);
-            if (w < 0)
-                w = 0;
-            fp_want = w;
         } else if (i == C_NOTES - C_LEVEL) {
             if (z->have_last && v < 0.5f && z->last[i] >= 0.5f)
                 fp_push(K_ALLOFF, 0, 0);
@@ -555,7 +682,7 @@ static void fp_controls(fp_t *z)
         }
         z->last[i] = v;
     }
-    if (!z->cp[C_FIRMWARE - C_LEVEL] && fp_want < 0)
+    if (fp_want < 0)                                     /* (no preset chosen yet: the first firmware) */
         fp_want = 0;
     z->have_last = 1;
 }
@@ -617,10 +744,37 @@ static void fp_cleanup(LV2_Handle h)
     fp_instances = 0;
     free(h);
 }
+/* The firmware and the patch come with a bank/preset as LV2 state: two integers, both set from the preset file. */
+static LV2_State_Status fp_state_save(LV2_Handle h, LV2_State_Store_Function store, LV2_State_Handle sh, uint32_t flags, const LV2_Feature *const *f)
+{
+    fp_t *z = (fp_t *)h;
+    int32_t fw = fp_want < 0 ? 0 : fp_want, pt = fp_preset_want;
+    (void)flags; (void)f;
+    store(sh, z->k_fw, &fw, sizeof fw, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+    store(sh, z->k_patch, &pt, sizeof pt, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+    return LV2_STATE_SUCCESS;
+}
+static LV2_State_Status fp_state_restore(LV2_Handle h, LV2_State_Retrieve_Function get, LV2_State_Handle sh, uint32_t flags, const LV2_Feature *const *f)
+{
+    fp_t *z = (fp_t *)h;
+    size_t sz;
+    uint32_t ty, fl;
+    const int32_t *v;
+    (void)flags; (void)f;
+    if ((v = (const int32_t *)get(sh, z->k_fw, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
+        fp_dbg("state firmware", (float)*v);
+        fp_want = *v < 0 ? 0 : *v;
+    }
+    if ((v = (const int32_t *)get(sh, z->k_patch, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
+        fp_dbg("state patch", (float)*v);
+        fp_preset_want = *v < 0 ? 0 : *v;
+    }
+    return LV2_STATE_SUCCESS;
+}
+static const LV2_State_Interface fp_state = {fp_state_save, fp_state_restore};
 static const void *fp_ext(const char *uri)
 {
-    (void)uri;
-    return 0;
+    return !strcmp(uri, LV2_STATE__interface) ? &fp_state : 0;
 }
 
 static const LV2_Descriptor fp_desc = {FP_URI, fp_instantiate, fp_connect, fp_activate, fp_run_cb, fp_deactivate, fp_cleanup, fp_ext};
