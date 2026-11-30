@@ -11,3 +11,4 @@
 /fm1player.ttl
 __pycache__/
 /test/out/
+test/test_knobs
