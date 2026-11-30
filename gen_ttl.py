@@ -89,7 +89,6 @@ if ids != ["none"]:
     for fi, fid in enumerate(ids):
         bank = "<urn:fm1player:bank:%s>" % fid
         ttl += "\n%s a pset:Bank ; lv2:appliesTo %s ; rdfs:label \"%s\" .\n" % (bank, plug, NAMES.get(fid, fid))
-        man += "\n%s a pset:Bank ; lv2:appliesTo %s ; rdfs:label \"%s\" ; rdfs:seeAlso <presets.ttl> .\n" % (bank, plug, NAMES.get(fid, fid))
         n = COUNT.get(fid, DEFAULT_COUNT)
         for k in range(n):
             uri = "<urn:fm1player:preset:%s:%03d>" % (fid, k)
@@ -97,7 +96,7 @@ if ids != ["none"]:
             ttl += ("%s a pset:Preset ; lv2:appliesTo %s ; pset:bank %s ; rdfs:label \"%s\" ;\n"
                     "    state:state [ <urn:fm1player:lv2#firmware> %d ; <urn:fm1player:lv2#patch> %d ] .\n"
                     % (uri, plug, bank, lab, fi, k + OFFSET.get(fid, 0)))
-            man += "%s a pset:Preset ; lv2:appliesTo %s ; rdfs:seeAlso <presets.ttl> .\n" % (uri, plug)
+
     open(os.path.join(outdir, "presets.ttl"), "w").write(ttl)
     open(os.path.join(outdir, "manifest.ttl"), "w").write(man)
     print("banks:", len(ids), "presets:", sum(COUNT.get(i, DEFAULT_COUNT) for i in ids))
