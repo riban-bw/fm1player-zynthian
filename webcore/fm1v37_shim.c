@@ -63,7 +63,7 @@ static void apply(void)
         int32_t n = cpanel.enc[e];
         if (n) {
             cpanel.enc[e] -= n;
-            panel_enc(cpanel.enc_id[e], n * cpanel.enc_dir[e]);
+            panel_enc((uint32_t)e, n);
         }
     }
     cpanel.keys_tap = 0;
