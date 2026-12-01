@@ -94,9 +94,10 @@ Notes as keys, Level).
 - **Firmware**: which core runs. Changing it saves the old core's flash and powers the new one on (a second or two of silence).
 - **Notes as keys**: off (default): MIDI goes to the firmware's own MIDI input, as on the unit over USB (its NOTES IN setting
   decides what notes do). On: notes 53..79 (F3..G5) press the panel's 27 keys with their velocity.
-- **Level**: the MASTER pot. **Select, Knob 1..4, Algorithm, Presets**: the panel's endless knobs as ports 0..127
-  (default 64); each *change* of a port turns the knob that many detents (up = clockwise). A port at its end stops:
-  turn it back.
+- **Level**: the MASTER pot. **Select, Knob 1..4, Algorithm, Presets**: the panel's endless knobs as nudge ports:
+  integer -1 / 0 / +1, default 0, `pprops:trigger`. A change to +1 turns the knob one detent clockwise, to -1 one detent
+  anticlockwise; the host puts the port back to 0 after each run (LV2 trigger), so there is no end. A Presets nudge is
+  counted like a preset's patch, so saving a preset after it recalls the same patch (it does not go below the power-on patch).
 - **Btn FX .. OCT+**: the 14 buttons; a 0 -> 1 change presses the button for 60 ms of device time.
 - Sounds and settings the firmware saves live in `~/.fm1player/<core>/flash.bin` (`$FM1_DATA` to move them).
 

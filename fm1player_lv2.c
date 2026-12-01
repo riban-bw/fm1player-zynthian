@@ -42,13 +42,16 @@ enum {
     P_MIDI = 0, P_OUT_L, P_OUT_R,
     C_LEVEL,                                            /* the MASTER pot, 0..1 */
     C_NOTES,                                            /* 0: MIDI goes to the firmware's own MIDI input; 1: notes 53..79 are the panel's keys */
-    C_ENC0,                                             /* 6 endless knobs, as relative ports: SELECT ALGORITHM K1..K4 (fp_enc_role maps them) */
-    C_BTN0 = C_ENC0 + 6,                                /* 14 buttons, a rising edge presses */
+    C_ENC0,                                             /* 7 endless knobs, as nudge ports: SELECT ALGORITHM K1..K4 PRESETS (fp_enc_role maps them) */
+    C_BTN0 = C_ENC0 + 7,                                /* 14 buttons, a rising edge presses */
     FP_NPORT = C_BTN0 + FM1P_NB
 };
 #define FP_NCTL (FP_NPORT - C_LEVEL)
 /* The firmware and the patch are not ports: a bank/preset (LV2 state) sets them, see fp_state_save/fp_state_restore. */
-static const uint8_t fp_enc_role[6] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
+/* A knob port is a nudge: -1 / 0 / +1 (lv2:integer, pprops:trigger, default 0). Each change of the port to -1 or +1 turns
+ * the knob one detent that way (+1 = clockwise); 0 does nothing. A host resets a trigger port to its default (0) after
+ * the run() that saw it, so every nudge is a change; a host that does not reset it still gets a change of direction. */
+static const uint8_t fp_enc_role[7] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM1P_E_K2, FM1P_E_K3, FM1P_E_K4, FM1P_E_PRESETS};   /* Zynthian shows 4 controls a page: Level, Notes, Select, Algorithm; then the 4 knobs */
 
 /* ---------------------------------------------------- host -> worker queue --- */
 typedef struct { uint8_t kind; uint8_t a; int32_t v; } fp_cmd_t;
@@ -671,11 +674,16 @@ static void fp_controls(fp_t *z)
         } else if (i == C_NOTES - C_LEVEL) {
             if (z->have_last && v < 0.5f && z->last[i] >= 0.5f)
                 fp_push(K_ALLOFF, 0, 0);
-        } else if (i >= C_ENC0 - C_LEVEL && i < C_BTN0 - C_LEVEL) {   /* a knob: the change, in detents */
-            if (z->have_last && v != z->last[i]) {
-                int32_t dt = (int32_t)lrintf(v - z->last[i]);
-                if (dt)
-                    fp_push(K_ENC, fp_enc_role[i - (C_ENC0 - C_LEVEL)], dt);
+        } else if (i >= C_ENC0 - C_LEVEL && i < C_BTN0 - C_LEVEL) {   /* a knob: a nudge of one detent, see fp_enc_role */
+            int dir = v >= 0.5f ? 1 : v <= -0.5f ? -1 : 0;
+            if (z->have_last && dir && v != z->last[i]) {
+                uint8_t role = fp_enc_role[i - (C_ENC0 - C_LEVEL)];
+                if (role == FM1P_E_PRESETS) {                /* (paced and counted by fp_run_ms, so a preset saved later recalls it) */
+                    int32_t pw = fp_preset_want + dir;
+                    fp_preset_want = pw < 0 ? 0 : pw;
+                } else {
+                    fp_push(K_ENC, role, dir);
+                }
             }
         } else if (z->have_last && v >= 0.5f && z->last[i] < 0.5f) {
             fp_push(K_BTN, (uint8_t)(i - (C_BTN0 - C_LEVEL)), 0);     /* a button: rising edge */
