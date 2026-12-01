@@ -54,7 +54,8 @@ open(out_path, "w").write(out)
 print(len(ports) + 3, "ports,", len(ids), "firmware(s):", ", ".join(ids))
 
 # ---- banks and presets: one bank per firmware, one preset per patch -------------------------------------------------
-# A preset is the firmware index plus the patch (LV2 state; no ports) (the number of steps from power-on, see fm1player_lv2.c).
+# A preset is the firmware's id (and its index, for older plugins) plus the patch (LV2 state; no ports) (the number of
+# steps from power-on, see fm1player_lv2.c).
 # NAMES: the label of the bank. COUNT: how many patch presets to list. 100 (FMini) and 71 (Felucca) are the lengths of the
 # patch lists, measured by stepping until the screen repeats; the other firmwares are not measured yet, so they list a
 # short run of steps ("Step NN") that recall exactly but do not stand for known patch numbers. Raise a count once known.
@@ -94,8 +95,8 @@ if ids != ["none"]:
             uri = "<urn:fm1player:preset:%s:%03d>" % (fid, k)
             lab = LABELS[fid][k] if fid in LABELS else ("%0*d %s" % (DIGITS.get(fid, 3), k + BASE.get(fid, 1), PATCHES[fid][k])) if fid in PATCHES else ("%s %02d" % (LABEL.get(fid, "Step"), k))
             ttl += ("%s a pset:Preset ; lv2:appliesTo %s ; pset:bank %s ; rdfs:label \"%s\" ;\n"
-                    "    state:state [ <urn:fm1player:lv2#firmware> %d ; <urn:fm1player:lv2#patch> %d ] .\n"
-                    % (uri, plug, bank, lab, fi, k + OFFSET.get(fid, 0)))
+                    "    state:state [ <urn:fm1player:lv2#firmware_id> \"%s\" ; <urn:fm1player:lv2#firmware> %d ; <urn:fm1player:lv2#patch> %d ] .\n"
+                    % (uri, plug, bank, lab, fid, fi, k + OFFSET.get(fid, 0)))
 
     open(os.path.join(outdir, "presets.ttl"), "w").write(ttl)
     open(os.path.join(outdir, "manifest.ttl"), "w").write(man)

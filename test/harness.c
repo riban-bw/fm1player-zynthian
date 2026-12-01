@@ -64,30 +64,49 @@ static void midi_add(LV2_URID midi_t, uint8_t a, uint8_t b, uint8_t c)
 /* the published screen: returns a hash, nonzero-pixel count; writes a PPM */
 /* Choose a firmware and patch the way a host applies a preset: through the LV2 state interface. */
 static const void *st_vals[2];
+static const char *st_id;                                   /* the #firmware_id to give (0: none, as an older state) */
+static char st_back_id[64];
 static const void *st_get(LV2_State_Handle sh, uint32_t key, size_t *size, uint32_t *type, uint32_t *flags)
 {
     (void)sh; (void)flags;
+    if (key == map_cb(0, "urn:fm1player:lv2#firmware_id")) {
+        if (!st_id) return 0;
+        *size = strlen(st_id) + 1;
+        *type = map_cb(0, LV2_ATOM__String);
+        return st_id;
+    }
     *size = 4;
     *type = map_cb(0, LV2_ATOM__Int);
     return st_vals[key == map_cb(0, "urn:fm1player:lv2#firmware") ? 0 : 1];
 }
 static LV2_State_Status st_put(LV2_State_Handle sh, uint32_t key, const void *v, size_t size, uint32_t type, uint32_t flags)
 {
-    (void)flags; (void)type; (void)size;
+    (void)flags;
+    if (key == map_cb(0, "urn:fm1player:lv2#firmware_id")) {
+        if (type == map_cb(0, LV2_ATOM__String) && size <= sizeof st_back_id) memcpy(st_back_id, v, size);
+        return LV2_STATE_SUCCESS;
+    }
+    (void)type; (void)size;
     ((int *)sh)[key == map_cb(0, "urn:fm1player:lv2#firmware") ? 0 : 1] = *(const int *)v;
     return LV2_STATE_SUCCESS;
 }
-static void choose_preset(const LV2_Descriptor *d, LV2_Handle h, int fw, int patch)
+/* id: the firmware's id to restore (0: an older state, the index only). want_fw: the core that must be chosen. */
+static void choose_preset_id(const LV2_Descriptor *d, LV2_Handle h, const char *id, int fw, int patch, int want_fw, int want_patch)
 {
     const LV2_State_Interface *si = (const LV2_State_Interface *)d->extension_data(LV2_STATE__interface);
     static int a, b, back[2];
     a = fw; b = patch;
     st_vals[0] = &a; st_vals[1] = &b;
+    st_id = id;
+    st_back_id[0] = 0;
     if (!si) { printf("  FAIL no state interface\n"); return; }
     si->restore(h, st_get, 0, 0, 0);
     si->save(h, st_put, back, 0, 0);
-    CHECK(back[0] == fw && back[1] == patch, "state round trip: firmware %d patch %d (saved %d, %d)", fw, patch, back[0], back[1]);
+    CHECK(back[0] == want_fw && back[1] == want_patch, "state round trip (%s): firmware %d patch %d (saved %d, %d)",
+          id ? id : "index only", want_fw, want_patch, back[0], back[1]);
+    CHECK(st_back_id[0], "the firmware's id is saved too ('%s')", st_back_id);
 }
+static void choose_preset(const LV2_Descriptor *d, LV2_Handle h, int fw, int patch) { choose_preset_id(d, h, 0, fw, patch, fw, patch); }
 static uint32_t frame(const char *name, int *nz, uint32_t *seq_out)
 {
     char p[64], o[128];
@@ -179,7 +198,14 @@ int main(int argc, char **argv)
         if (step == 6 && t > 7.0) { ctl[11 + 4] = 1; step++; }                            /* Btn EDIT */
         if (step == 7 && t > 7.3) { ctl[11 + 4] = 0; step++; }
         if (step == 8 && t > 8.5) { hs[2] = frame("fw0_edit", &nz, &seq); CHECK(hs[2] != hs[1], "a button press changes the screen"); step++; }
-        if (step == 9 && t > 9.0) { choose_preset(d, h, nfw - 1, 0); step++; }                 /* Firmware: the last core, as a preset (LV2 state) */
+        if (step == 9 && t > 9.0) {                                                         /* Firmware: the last core by its id, as a preset (LV2 state) */
+            static char last_id[64];
+            choose_preset(d, h, nfw - 1, 0);                                                /* (its id, as saved by the plugin) */
+            snprintf(last_id, sizeof last_id, "%s", st_back_id);
+            choose_preset_id(d, h, last_id, 0, 0, nfw - 1, 0);                              /* the id wins over the index (0 given) */
+            choose_preset_id(d, h, "no-such-core", 0, 5, nfw - 1, 0);                       /* an unknown id changes nothing */
+            step++;
+        }
         if (step == 10 && t > 13.0) { hs[3] = frame("fw_last", &nz, &seq); CHECK(fpdbg(3) == nfw - 1, "switched to core %d (running: %d)", nfw - 1, fpdbg(3)); CHECK(nz > 10000 && hs[3] != hs[2], "the new firmware's screen is published"); step++; }
         if (step == 11 && t > 13.5) { midi_add(midi_t, 0x90, 64, 100); midi_add(midi_t, 0x90, 67, 100); step++; }
         if (step == 12 && t > 15.0) { midi_add(midi_t, 0x80, 64, 0); midi_add(midi_t, 0x80, 67, 0); step++; }
