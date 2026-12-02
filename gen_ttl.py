@@ -42,8 +42,9 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
 ports = []   # (symbol, name, default, min, max, extra)
 ports.append(("level", "Level", "0.7", "0", "1", ""))
 ports.append(("notes", "Notes as keys", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
-for s, n in [("select", "Select"), ("algorithm", "Algorithm"), ("k1", "Knob 1"), ("k2", "Knob 2"), ("k3", "Knob 3"), ("k4", "Knob 4")]:
-    ports.append((s, n, "64", "0", "127", "lv2:portProperty lv2:integer ;"))
+# The endless knobs are nudge ports: -1 / 0 / +1, a trigger (the host puts it back to 0 after each run), see fp_enc_role.
+for s, n in [("select", "Select"), ("algorithm", "Algorithm"), ("k1", "Knob 1"), ("k2", "Knob 2"), ("k3", "Knob 3"), ("k4", "Knob 4"), ("presets", "Presets")]:
+    ports.append((s, n, "0", "-1", "1", "lv2:portProperty lv2:integer , pprops:trigger ;"))
 for s in ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]:
     ports.append(("btn_" + s.lower().replace("-", "_dn").replace("+", "_up"), "Btn " + s, "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
 out = HEAD % (minor, micro)

@@ -20,7 +20,7 @@
 #include <lv2/midi/midi.h>
 #include <lv2/state/state.h>
 
-#define NPORT 25
+#define NPORT 26
 #define PERIOD 128
 static char *uris[64];
 static LV2_URID map_cb(LV2_URID_Map_Handle h, const char *u)
@@ -181,7 +181,7 @@ int main(int argc, char **argv)
     d->connect_port(h, 0, &midi);
     d->connect_port(h, 1, L);
     d->connect_port(h, 2, R);
-    for (i = 3; i < NPORT; i++) { ctl[i] = (i == 3) ? 0.7f : (i >= 5 && i < 11) ? 64.f : 0.f; d->connect_port(h, i, &ctl[i]); }
+    for (i = 3; i < NPORT; i++) { ctl[i] = (i == 3) ? 0.7f : 0.f; d->connect_port(h, i, &ctl[i]); }
     total = (long)(24.0 * rate);
     d->activate(h);
     t0 = now_s();
@@ -195,9 +195,9 @@ int main(int argc, char **argv)
         if (step == 2 && t > 5.0) { hs[1] = frame("fw0_note", &nz, &seq); step++; }
         if (step == 3 && t > 5.5) { midi_add(midi_t, 0x80, 60, 0); step++; }
         if (step == 4 && t > 3.5) { ctl[3] = 0.3f; step++; }                              /* Level */
-        if (step == 5 && t > 6.5) { ctl[5] = 66; step++; }                                /* Select +2 */
-        if (step == 6 && t > 7.0) { ctl[11 + 4] = 1; step++; }                            /* Btn EDIT */
-        if (step == 7 && t > 7.3) { ctl[11 + 4] = 0; step++; }
+        if (step == 5 && t > 6.5) { ctl[5] = 1; step++; }                                 /* Select: a nudge up */
+        if (step == 6 && t > 7.0) { ctl[5] = 0; ctl[12 + 4] = 1; step++; }                /* (Select back to 0); Btn EDIT */
+        if (step == 7 && t > 7.3) { ctl[12 + 4] = 0; step++; }
         if (step == 8 && t > 8.5) { hs[2] = frame("fw0_edit", &nz, &seq); CHECK(hs[2] != hs[1], "a button press changes the screen"); step++; }
         if (step == 9 && t > 9.0) {                                                         /* Firmware: the last core by its id, as a preset (LV2 state) */
             static char last_id[64];

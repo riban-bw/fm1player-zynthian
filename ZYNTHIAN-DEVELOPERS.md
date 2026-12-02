@@ -34,8 +34,34 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 - The screen is published to `/dev/shm/fm1player_<pid>` (mode 0600, a sequence counter around the pixels, RGB888); the
   widget maps it and paints a canvas.
 - Control ports: Level, Firmware (enumeration), Notes as keys, the seven panel knobs (Select, Knob 1..4, Algorithm,
-  Presets) as *relative* ports (a change of value = that many detents), and 14 button ports (a rising edge presses).
+  Presets) as *nudge* ports (integer -1 / 0 / +1, default 0, `pprops:trigger`: a change to +1 / -1 turns the knob one
+  detent; the host is to reset the port to 0 after each run, see "Nudge ports" below), and 14 button ports (a rising edge
+  presses).
 - Each firmware's flash image is kept in `~/.fm1player/<id>/flash.bin`.
+
+## Nudge ports (the knobs), and what zynthian-ui would need
+
+The FM-1's knobs are endless, so each knob port is a *nudge*: `lv2:integer`, `pprops:trigger`, `lv2:minimum -1`,
+`lv2:maximum 1`, `lv2:default 0`. A change of the port to +1 turns the knob one detent clockwise, to -1 one detent
+anticlockwise; 0 does nothing. LV2 has no "relative" property for a control port; a trigger port is what it does have, and
+`pprops:trigger` says the host resets an input port to its default after the `run()` that saw it. A trigger whose range is
+-1..+1 around a default of 0 is therefore unambiguous: a bidirectional trigger, i.e. a nudge. The plugin also copes with a
+host that does not reset it (a change of direction still turns the knob), but then two nudges the same way count as one.
+
+What zynthian-ui (oram) does today, and what it would need:
+
+- `zynthian_lv2.get_plugin_ports` already reads `is_trigger`. `zynthian_engine_jalv` makes a trigger port a one-label
+  ("trig") controller, and `zynthian_controller.set_value` sends the value and then sets its own copy to `value_min`
+  without sending that to jalv. So the port stays at the last value, and the controller only nudges up from -1.
+- Detect the nudge: `is_trigger and is_integer and min < 0 < max` (the default is 0). Make that controller an
+  `is_nudge` one whose `nudge(val)` sends `+1` for `val > 0` or `-1` for `val < 0`, shown as a fixed label (e.g. "< >")
+  rather than a value, and not saved in snapshots (its value means nothing).
+- Reset to 0 *in a later period* than the +1 / -1: if both reach the plugin before the same `run()`, it sees no change.
+  The clean place is jalv: after each `run()`, put every `pprops:trigger` input port back to its default (the LV2 spec's
+  meaning; it fixes every trigger port, not only these). Without that, zynthian-ui can send 0 before a nudge in the same
+  direction as the last one, at least one period before the +1 / -1.
+- MIDI learn: map a CC in a relative mode (`zynthian_controller` already decodes relative modes 1..4) to one nudge per
+  step, and an absolute CC to the sign of its change.
 
 ## Licensing, for an image
 
