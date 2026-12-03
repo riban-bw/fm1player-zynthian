@@ -79,9 +79,10 @@ Run these in the SSH session, in `/root/fm1player`.
 4. The first time: enable the plugin in Webconf -> Engines, restart the UI, and add "FM1Player" as an instrument in a chain.
 
 To change the set of firmwares later, run `sh build.sh` again with the names you want (it replaces what was built before),
-then repeat step 3. The Firmware port's list is made from
-`cores/` when the bundle is built; the cores are listed in alphabetical order, so adding or removing one can shift the
-numbers of the others in saved snapshots.
+then repeat step 3. The banks (one per firmware) are made from `cores/` when the bundle is built. Presets and saved
+snapshots keep the firmware by its id (the core's file name without `.fm1core`), so adding or removing a core does not
+change which firmware they load; one whose core is gone leaves the running firmware as it is. (States saved by v0.2.2
+and earlier hold only the firmware's position in the alphabetical list, and are read that way.)
 
 Cores are looked for in `$FM1_CORES`, then `<bundle>/cores`, then `~/.fm1player/cores`.
 

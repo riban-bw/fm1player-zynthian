@@ -539,7 +539,7 @@ static void *fp_worker(void *arg)
 #define FP_TRIM 2.0f                                     /* +6 dB: the device's line level sits low next to Zynthian's other synths */
 typedef struct {
     LV2_URID_Map *map;
-    LV2_URID midi_ev, k_fw, k_patch, t_int;
+    LV2_URID midi_ev, k_fw, k_fw_id, k_patch, t_int, t_str;
     const LV2_Atom_Sequence *in;
     float *out[2];
     const float *cp[FP_NCTL];
@@ -613,8 +613,10 @@ static LV2_Handle fp_instantiate(const LV2_Descriptor *d, double rate, const cha
         fprintf(stderr, "fm1player: no *.fm1core in $FM1_CORES, %s/cores or ~/.fm1player/cores: silent\n", z->bundle);
     z->midi_ev = z->map->map(z->map->handle, LV2_MIDI__MidiEvent);
     z->k_fw = z->map->map(z->map->handle, FP_URI "#firmware");
+    z->k_fw_id = z->map->map(z->map->handle, FP_URI "#firmware_id");
     z->k_patch = z->map->map(z->map->handle, FP_URI "#patch");
     z->t_int = z->map->map(z->map->handle, LV2_ATOM__Int);
+    z->t_str = z->map->map(z->map->handle, LV2_ATOM__String);
     z->ratio = 44100.0 / (rate > 1000.0 ? rate : 44100.0);
     fp_instances = 1;
     fp_want = -1;
@@ -744,12 +746,26 @@ static void fp_cleanup(LV2_Handle h)
     fp_instances = 0;
     free(h);
 }
-/* The firmware and the patch come with a bank/preset as LV2 state: two integers, both set from the preset file. */
+/* The firmware and the patch come with a bank/preset (or a host's saved state) as LV2 state:
+ *   #firmware_id  string: the core's id (its file name without .fm1core), so adding or removing a core does not move it
+ *   #firmware     integer: its index in the sorted list (read only when there is no #firmware_id: older states)
+ *   #patch        integer: the Presets steps from power-on
+ * A #firmware_id that is not among the cores found leaves the firmware and the patch as they are. */
+static int fp_core_index(const char *id)
+{
+    int i;
+    for (i = 0; i < fp_ncores; i++)
+        if (!strcmp(fp_core_id[i], id))
+            return i;
+    return -1;
+}
 static LV2_State_Status fp_state_save(LV2_Handle h, LV2_State_Store_Function store, LV2_State_Handle sh, uint32_t flags, const LV2_Feature *const *f)
 {
     fp_t *z = (fp_t *)h;
     int32_t fw = fp_want < 0 ? 0 : fp_want, pt = fp_preset_want;
     (void)flags; (void)f;
+    if (fw < fp_ncores)
+        store(sh, z->k_fw_id, fp_core_id[fw], strlen(fp_core_id[fw]) + 1, z->t_str, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
     store(sh, z->k_fw, &fw, sizeof fw, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
     store(sh, z->k_patch, &pt, sizeof pt, z->t_int, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
     return LV2_STATE_SUCCESS;
@@ -760,8 +776,17 @@ static LV2_State_Status fp_state_restore(LV2_Handle h, LV2_State_Retrieve_Functi
     size_t sz;
     uint32_t ty, fl;
     const int32_t *v;
+    const char *id;
     (void)flags; (void)f;
-    if ((v = (const int32_t *)get(sh, z->k_fw, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
+    if ((id = (const char *)get(sh, z->k_fw_id, &sz, &ty, &fl)) && ty == z->t_str && sz > 1 && sz <= sizeof fp_core_id[0] && !id[sz - 1]) {
+        int i = fp_core_index(id);
+        fp_dbg("state firmware id -> index", (float)i);
+        if (i < 0) {
+            fprintf(stderr, "fm1player: firmware '%s' is not in %s: kept the one running\n", id, fp_cores_dir[0] ? fp_cores_dir : "the cores folders");
+            return LV2_STATE_SUCCESS;                    /* (its patch would mean nothing on another firmware) */
+        }
+        fp_want = i;
+    } else if ((v = (const int32_t *)get(sh, z->k_fw, &sz, &ty, &fl)) && sz == sizeof *v && ty == z->t_int) {
         fp_dbg("state firmware", (float)*v);
         fp_want = *v < 0 ? 0 : *v;
     }
