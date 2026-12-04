@@ -105,13 +105,19 @@ Notes as keys, Level).
   anticlockwise; the host puts the port back to 0 after each run (LV2 trigger), so there is no end. A Presets nudge is
   counted like a preset's patch, so saving a preset after it recalls the same patch (it does not go below the power-on patch).
 - **Btn FX .. OCT+**: the 14 buttons; a 0 -> 1 change presses the button for 60 ms of device time.
+- **What each knob sets now**: for each knob, `<knob>_val`, `<knob>_min` and `<knob>_max` outputs give the value and range
+  of what it sets on the screen showing now, and a `<knob>_set` trigger input (resting at -100000) sets it. They come from
+  the core's knob map (`knob_target()`: ChoralRoot, Felucca and VZ-riban have one; a knob that navigates, or a core with
+  no map, has min = max = 0 and stays a nudge). Presets has the firmware's patch list (patches.txt) as its range. A host
+  that knows the convention (zynthian-ui, see ZYNTHIAN-DEVELOPERS.md) shows such a knob as a value with that range, so an
+  absolute MIDI knob and its LED ring follow the real value.
 - Sounds and settings the firmware saves live in `~/.fm1player/<core>/flash.bin` (`$FM1_DATA` to move them).
 
 ## Limits
 
 - One instance per process (cores keep their state in C globals). Zynthian runs each chain's plugin in its own process, so
   several chains work, each with its own firmware.
-- Zynthian's controllers are the fixed ports above; FM1VST's per-firmware parameter maps (named, absolute values) are not exposed.
+- Only what the knobs set is exposed (see above), and only as numbers: the parameter's name and value text are not.
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
 - The audio ring keeps about 35 ms ahead, on top of the host's period.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.

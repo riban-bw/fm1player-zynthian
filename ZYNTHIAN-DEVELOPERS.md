@@ -36,7 +36,8 @@ in each release, `SOURCES.txt` in the bundle), `LICENSE` and `NOTICE`.
 - Control ports: Level, Firmware (enumeration), Notes as keys, the seven panel knobs (Select, Knob 1..4, Algorithm,
   Presets) as *nudge* ports (integer -1 / 0 / +1, default 0, `pprops:trigger`: a change to +1 / -1 turns the knob one
   detent; the host is to reset the port to 0 after each run, see "Nudge ports" below), and 14 button ports (a rising edge
-  presses).
+  presses). Then, per knob, what it sets now: `<knob>_set` (a trigger input) and `<knob>_val` / `_min` / `_max` (outputs),
+  see "Dynamic ranges" below.
 - Each firmware's flash image is kept in `~/.fm1player/<id>/flash.bin`.
 
 ## Nudge ports (the knobs), and what zynthian-ui would need
@@ -62,6 +63,27 @@ What zynthian-ui (oram) does today, and what it would need:
   direction as the last one, at least one period before the +1 / -1.
 - MIDI learn: map a CC in a relative mode (`zynthian_controller` already decodes relative modes 1..4) to one nudge per
   step, and an absolute CC to the sign of its change.
+
+## Dynamic ranges (what each knob sets now)
+
+An FM-1 knob sets a different thing on each screen, and LV2 port ranges are fixed. So for each knob port `<knob>` the
+plugin has:
+
+- `<knob>_val`, `<knob>_min`, `<knob>_max` (control outputs): what the knob sets on the screen showing now, from the
+  core's knob map (`fm1core.h`: `param_epoch()`, `knob_target(role)`, `params[]`), refreshed every 16 ms of device time.
+  `min == max` (0, 0): nothing to show (a navigation knob, a menu, or a core with no map): the knob is only a nudge.
+  Presets: the patch list of patches.txt (0 .. count - 1, the patch the plugin has stepped to) when the firmware is in it.
+- `<knob>_set` (a trigger input, `lv2:integer`, resting at -100000, below any range): sets that value, through the
+  parameter's own `set()` (the firmware's panel path), or for Presets by stepping to that patch. Not `pprops:notOnGUI`:
+  jalv leaves such ports out of its controls, and its console could not set it.
+
+Cores with a knob map: ChoralRoot, Felucca, VZ-riban (its map is in the VZ-riban repository, `fm1core/core_vz1.c`).
+
+zynthian-ui (the `riban` changes to `zynthian_engine_jalv`, generic, not FM1Player's): a controller `<sym>` with a
+`<sym>_set` trigger is a *dynamic range* controller. The engine polls `monitors` (10 Hz) and, while
+`<sym>_max > <sym>_min`, gives the controller that range and value (`zynthian_controller.set_engine_range`): the GUI
+encoders, an absolute MIDI CC and its feedback (an APC40 LED ring) then follow the real value, and changes go to
+`<sym>_set` (the last of a fast turn only). Without a range it is the nudge again. Its value is not kept in snapshots.
 
 ## Licensing, for an image
 

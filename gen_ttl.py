@@ -39,7 +39,7 @@ HEAD = """@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
         a lv2:OutputPort , lv2:AudioPort ;
         lv2:index 2 ; lv2:symbol "out_r" ; lv2:name "Out R" ;
     ]"""
-ports = []   # (symbol, name, default, min, max, extra)
+ports = []   # (symbol, name, default, min, max, extra[, "out"])
 ports.append(("level", "Level", "0.7", "0", "1", ""))
 ports.append(("notes", "Notes as keys", "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
 # The endless knobs are nudge ports: -1 / 0 / +1, a trigger (the host puts it back to 0 after each run), see fp_enc_role.
@@ -47,9 +47,19 @@ for s, n in [("select", "Select"), ("algorithm", "Algorithm"), ("k1", "Knob 1"),
     ports.append((s, n, "0", "-1", "1", "lv2:portProperty lv2:integer , pprops:trigger ;"))
 for s in ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]:
     ports.append(("btn_" + s.lower().replace("-", "_dn").replace("+", "_up"), "Btn " + s, "0", "0", "1", "lv2:portProperty lv2:integer , lv2:toggled ;"))
+# What each knob turns now (see fp_kn_val in fm1player_lv2.c): <knob>_set writes an absolute value (a trigger resting at
+# -100000), <knob>_val / _min / _max report it (min == max: nothing there, the knob only nudges). A host that knows the
+# convention (zynthian) shows the knob as a value with that range while there is one, and hides <knob>_set. (Not
+# pprops:notOnGUI: jalv then leaves the port out of its controls, and its console cannot set it.)
+KNOBS = [("select", "Select"), ("algorithm", "Algorithm"), ("k1", "Knob 1"), ("k2", "Knob 2"), ("k3", "Knob 3"), ("k4", "Knob 4"), ("presets", "Presets")]
+for s, n in KNOBS:
+    ports.append((s + "_set", n + " set", "-100000", "-100000", "100000", "lv2:portProperty lv2:integer , pprops:trigger ;"))
+for suffix, what in [("_val", "value"), ("_min", "minimum"), ("_max", "maximum")]:
+    for s, n in KNOBS:
+        ports.append((s + suffix, n + " " + what, "0", "-100000", "100000", "lv2:portProperty lv2:integer ;", "out"))
 out = HEAD % (minor, micro)
-for i, (s, n, d, lo, hi, extra) in enumerate(ports):
-    out += " , [\n        a lv2:InputPort , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % (3 + i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")
+for i, (s, n, d, lo, hi, extra, *direction) in enumerate(ports):
+    out += " , [\n        a lv2:%sPort , lv2:ControlPort ;\n        lv2:index %d ; lv2:symbol \"%s\" ; lv2:name \"%s\" ;\n        lv2:default %s ; lv2:minimum %s ; lv2:maximum %s ;\n%s    ]" % ("Output" if direction else "Input", 3 + i, s, n, d, lo, hi, ("        " + extra + "\n") if extra else "")
 out += " .\n"
 open(out_path, "w").write(out)
 print(len(ports) + 3, "ports,", len(ids), "firmware(s):", ", ".join(ids))
