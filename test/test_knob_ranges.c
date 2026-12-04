@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 Ronald Summers and contributors */
 /* Checks the knob range ports (fp_kn_val in fm1player_lv2.c) with the mock core: <knob>_val / _min / _max report what each
- * knob turns now, <knob>_set writes an absolute value, and Presets has the patch list of patches.txt as its range.
+ * knob turns now, <knob>_set writes an absolute value, and Presets has the patch list of patches.txt as its range. The
+ * label table after the frame in /dev/shm/fm1player_<pid> holds each knob's value texts (text(), the patch names).
  *   ./test_knob_ranges ../fm1player.so      prints ok / FAIL per check; exit 1 on a failure */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -39,6 +40,30 @@ static void set(int k, float v)                           /* a trigger: the valu
     run(1);
     ctl[SET0 + k] = REST;
     run(40);
+}
+/* The label table (fm1player_lv2.c LBL_OFF): knob k's count, and its label i */
+#define LBL_OFF (32 + 240 * 240 * 3)
+static void label_check(int k, const char *name, int count, int i, const char *want, const char *pname)
+{
+    char path[64], got[32] = "", gname[32] = "";
+    unsigned hdr[4] = {0}, blk[4] = {0};
+    FILE *f;
+    snprintf(path, sizeof path, "/dev/shm/fm1player_%d", (int)getpid());
+    if ((f = fopen(path, "rb"))) {
+        if (fseek(f, LBL_OFF, SEEK_SET) == 0 && fread(hdr, 4, 4, f) == 4 && hdr[0] == 0x424C4D46u
+            && fseek(f, LBL_OFF + 16 + (long)k * (16 + hdr[3] + hdr[2] * hdr[3]), SEEK_SET) == 0
+            && fread(blk, 4, 4, f) == 4 && fread(gname, 1, hdr[3] < sizeof gname ? hdr[3] : sizeof gname - 1, f)
+            && count > 0 && fseek(f, (long)i * hdr[3], SEEK_CUR) == 0)
+            if (fread(got, 1, hdr[3] < sizeof got ? hdr[3] : sizeof got - 1, f)) {}
+        fclose(f);
+    }
+    got[sizeof got - 1] = gname[sizeof gname - 1] = 0;
+    {
+        int ok = (int)blk[3] == count && !(blk[0] & 1u) && (count == 0 || !strcmp(got, want)) && !strcmp(gname, pname);
+        printf("%s %-28s '%s': %u labels, label %d '%s' (wanted '%s': %d, '%s')\n", ok ? "ok  " : "FAIL", name, gname,
+               blk[3], i, got, pname, count, want);
+        bad += !ok;
+    }
 }
 static void check(int k, const char *name, float mn, float mx, float v)
 {
@@ -95,6 +120,13 @@ int main(int argc, char **argv)
     }
     printf("%s Presets set to 2: %d step(s) of the Presets knob (wanted 2)\n", n == 2 ? "ok  " : "FAIL", n);
     bad += n != 2;
+    label_check(K1, "Knob 1 labels: Cutoff text", 128, 127, "100 %", "Cutoff");
+    label_check(K1, "Knob 1 labels: Cutoff 64", 128, 64, "50 %", "Cutoff");
+    label_check(K2, "Knob 2 labels: Wave names", 5, 3, "Wave D", "Wave");
+    label_check(PRESETS, "Presets labels: patch names", 4, 2, "C", "");
+    label_check(SELECT, "Select: no labels", 0, 0, "", "");
+    ctl[BTN_FX] = 1.f, run(30), ctl[BTN_FX] = 0.f, run(40);
+    label_check(K2, "Knob 2 after FX: none again", 0, 0, "", "");
     d->deactivate(h);
     d->cleanup(h);
     puts(bad ? "FAILED" : "PASSED");

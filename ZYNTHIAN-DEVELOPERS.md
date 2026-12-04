@@ -85,6 +85,14 @@ zynthian-ui (the `riban` changes to `zynthian_engine_jalv`, generic, not FM1Play
 encoders, an absolute MIDI CC and its feedback (an APC40 LED ring) then follow the real value, and changes go to
 `<sym>_set` (the last of a fast turn only). Without a range it is the nudge again. Its value is not kept in snapshots.
 
+Names and value texts: a firmware keeps most values as steps (Felucca: resonance 0..127) and shows them its own way ("0 %" ..
+"100 %", cutoff "30 Hz" .. "16.0 kHz"). After the frame in `/dev/shm/fm1player_<pid>` the plugin publishes, for each
+knob, the name of what it sets (the parameter's `name`: "E6 RES") and the text of each of its values (its `text()`, or
+the patch names for Presets; up to 256 values), written again when what the knob sets changes. The widget gives the
+knob's controller that name (and the title on screen) and the texts as labels, with the values as ticks, while the
+controller's range is the one they are for: it then shows what the FM-1 screen shows, and the range, MIDI and feedback
+stay the steps. Without a range the controller has its own name again ("Knob 2"). (Layout: `LBL_OFF` in `fm1player_lv2.c`.)
+
 ## Licensing, for an image
 
 Every firmware stays under its own licence (NOTICE lists them; all are GPL-3.0-only or GPL-compatible: MIT, MPL-2.0,

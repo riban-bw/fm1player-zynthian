@@ -34,9 +34,14 @@ static int32_t m_get_cutoff(void) { return m_cutoff; }
 static void m_set_cutoff(int32_t v) { m_cutoff = v < 0 ? 0 : v > 127 ? 127 : v; }
 static int32_t m_get_wave(void) { return m_wave; }
 static void m_set_wave(int32_t v) { m_wave = v < 0 ? 0 : v > 4 ? 4 : v; }
+/* the firmware's own text: Cutoff is stored 0..127 and shown 0..100 % (as Felucca's), Wave by name */
+static void m_text_cutoff(int32_t v, char *b, uint32_t n) { snprintf(b, n, "%d %%", (int)((v * 100 + 63) / 127)); }
+static void m_text_wave(int32_t v, char *b, uint32_t n) { snprintf(b, n, "Wave %c", 'A' + (int)v); }
 static const fm1param_t m_params[2] = {
-    {.name = "Cutoff", .min = 0, .max = 127, .def = 64, .unit = "", .get = m_get_cutoff, .set = m_set_cutoff},
-    {.name = "Wave", .min = 0, .max = 4, .def = 1, .unit = "", .get = m_get_wave, .set = m_set_wave},
+    {.name = "Cutoff", .min = 0, .max = 127, .def = 64, .unit = "", .get = m_get_cutoff, .set = m_set_cutoff,
+     .text = m_text_cutoff},
+    {.name = "Wave", .min = 0, .max = 4, .def = 1, .unit = "", .get = m_get_wave, .set = m_set_wave,
+     .text = m_text_wave},
 };
 static uint32_t m_param_epoch(void) { return m_epoch; }
 static int32_t m_knob_target(int role) { return role == FM1P_E_K1 ? 0 : role == FM1P_E_K2 && m_page ? 1 : -1; }

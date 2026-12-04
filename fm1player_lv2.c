@@ -67,6 +67,7 @@ static const uint8_t fp_enc_role[7] = {FM1P_E_SELECT, FM1P_E_ALGO, FM1P_E_K1, FM
 #define FP_SET_REST (-100000.0f)
 static volatile int32_t fp_kn_val[7], fp_kn_min[7], fp_kn_max[7];
 static int fp_core_npatch[FP_MAXCORES], fp_core_poff[FP_MAXCORES];   /* each core's patch list (patches.txt), 0: unknown */
+static char *fp_core_pnames[FP_MAXCORES];                /* its patch names, "name|name|..." (patches.txt), or 0 */
 
 /* ---------------------------------------------------- host -> worker queue --- */
 typedef struct { uint8_t kind; uint8_t a; int32_t v; } fp_cmd_t;
@@ -272,12 +273,16 @@ static void fp_patch_counts(const char *bundle)
     for (fi = 0; fi < fp_ncores; fi++) {
         const char *line = cat ? fp_catalog_line(cat, fp_core_id[fi]) : 0, *t1, *t2, *t3, *q;
         fp_core_npatch[fi] = fp_core_poff[fi] = 0;
+        free(fp_core_pnames[fi]);
+        fp_core_pnames[fi] = 0;
         if (line && (t1 = strchr(line, '\t')) && (t2 = strchr(t1 + 1, '\t')) && (t3 = strchr(t2 + 1, '\t'))) {
             int n = 1;
             fp_core_poff[fi] = atoi(t2 + 1);
             for (q = t3 + 1; *q && *q != '\n'; q++)
                 n += *q == '|';
             fp_core_npatch[fi] = *(t3 + 1) && *(t3 + 1) != '\n' ? n : 0;
+            if (fp_core_npatch[fi])
+                fp_core_pnames[fi] = strndup(t3 + 1, (size_t)(q - (t3 + 1)));
         }
     }
     free(cat);
@@ -327,7 +332,17 @@ static int fp_presets_write(const char *bundle)
 /* -------------------------------------------------------- shared-memory screen --- */
 #define SHM_MAGIC 0x31504D46u                            /* "FMP1" little endian */
 #define SHM_HDR 32u
-#define SHM_SIZE (SHM_HDR + 240u * 240u * 3u)
+/* After the frame, what each knob sets and what its values show (the widget gives them to the host's controllers as
+ * name and labels): a header (u32 magic "FMLB", u32 knobs, u32 labels a knob at most, u32 bytes a label), then per knob
+ * (port order, fp_enc_role): u32 seq (odd while written), i32 min, i32 max, u32 count (max - min + 1, or 0: none), the
+ * parameter's name (LBL_LEN bytes, NUL-terminated; empty: none), then count NUL-terminated labels of LBL_LEN bytes, the
+ * label of min first. */
+#define LBL_MAGIC 0x424C4D46u                            /* "FMLB" little endian */
+#define LBL_MAX 256u                                     /* a knob with more values gets none (its number is shown) */
+#define LBL_LEN 24u
+#define LBL_OFF (SHM_HDR + 240u * 240u * 3u)
+#define LBL_KNOB (16u + LBL_LEN + LBL_MAX * LBL_LEN)
+#define SHM_SIZE (LBL_OFF + 16u + 7u * LBL_KNOB)
 static uint8_t *fp_shm;
 static char fp_shm_path[64];
 
@@ -348,6 +363,11 @@ static void fp_shm_open(void)
             ((uint16_t *)m)[6] = 240;
             ((uint16_t *)m)[7] = 240;
             h[4] = 1;                                    /* format 1 = RGB888 */
+            h = (uint32_t *)((uint8_t *)m + LBL_OFF);
+            h[0] = LBL_MAGIC;
+            h[1] = 7;
+            h[2] = LBL_MAX;
+            h[3] = LBL_LEN;
             fp_shm = (uint8_t *)m;
         }
     }
@@ -621,30 +641,101 @@ static void fp_do(fp_dev_t *d, const fp_cmd_t *c)
     }
 }
 
-/* What each knob turns now (the worker, a few times a second of device time): see fp_kn_val */
+/* A knob's labels (see LBL_OFF): the parameter's own text() of each value, or the patch names of patches.txt */
+static void fp_labels_write(int k, int32_t mn, int32_t mx, const fm1param_t *pr, const char *names)
+{
+    uint8_t *b;
+    volatile uint32_t *sq;
+    uint32_t seq, n = 0, i;
+    if (!fp_shm)
+        return;
+    b = fp_shm + LBL_OFF + 16u + (uint32_t)k * LBL_KNOB;
+    sq = (volatile uint32_t *)b;
+    seq = *sq;
+    __atomic_store_n(sq, seq | 1u, __ATOMIC_RELEASE);    /* odd: writing */
+    if (mx >= mn && (uint32_t)(mx - mn) < LBL_MAX && ((pr && pr->text) || names))
+        n = (uint32_t)(mx - mn) + 1u;
+    for (i = 0; i < n; i++) {
+        char *o = (char *)b + 16u + LBL_LEN + i * LBL_LEN;
+        if (pr) {
+            o[0] = 0;
+            pr->text(mn + (int32_t)i, o, LBL_LEN);
+        } else {
+            const char *e = names ? strchr(names, '|') : 0;
+            size_t l = names ? (e ? (size_t)(e - names) : strlen(names)) : 0;
+            l = l < LBL_LEN - 1u ? l : LBL_LEN - 1u;
+            memcpy(o, names ? names : "", l);
+            names = e ? e + 1 : 0;
+            o += l;
+        }
+        o[pr ? LBL_LEN - 1u : 0] = 0;
+    }
+    memset(b + 16, 0, LBL_LEN);
+    if (pr && pr->name)
+        strncpy((char *)b + 16, pr->name, LBL_LEN - 1u);
+    memcpy(b + 4, &mn, 4);
+    memcpy(b + 8, &mx, 4);
+    memcpy(b + 12, &n, 4);
+    __atomic_store_n(sq, (seq | 1u) + 1u, __ATOMIC_RELEASE);
+}
+
+/* What each knob turns now (the worker, a few times a second of device time): see fp_kn_val. The labels are written again
+ * when what the knob sets changes (its parameter, range, the core's epoch or core), or when the current value's text no
+ * longer matches the one written (a text that follows other settings). */
 static void fp_knobs_update(const fp_dev_t *d)
 {
+    static struct { int32_t t, mn, mx, core; uint32_t epoch; } last[7];
+    static int ready;
     const fm1core_t *c = d->c;
     int k, np = fp_loaded >= 0 ? fp_core_npatch[fp_loaded] : 0;
+    uint32_t epoch = 0;
+    if (!ready) {
+        for (k = 0; k < 7; k++)
+            last[k].t = -3;
+        ready = 1;
+    }
     if (c && c->param_epoch)
-        c->param_epoch();
+        epoch = c->param_epoch();
     for (k = 0; k < 7; k++) {
-        int32_t mn = 0, mx = 0, v = 0, t;
+        int32_t mn = 0, mx = 0, v = 0, t = -1;
         const uint8_t role = fp_enc_role[k];
+        const fm1param_t *pr = 0;
         if (role == FM1P_E_PRESETS && np > 0) {
             mx = np - 1;
             v = fp_preset_want - fp_core_poff[fp_loaded];
             v = v < 0 ? 0 : v > mx ? mx : v;
+            t = -2;
         } else if (c && c->knob_target && c->params && (t = c->knob_target(role)) >= 0 && (uint32_t)t < c->nparams
                    && c->params[t].max > c->params[t].min) {
-            const fm1param_t *pr = &c->params[t];
+            pr = &c->params[t];
             mn = pr->min;
             mx = pr->max;
             v = pr->get ? pr->get() : pr->def;
-        }
+        } else
+            t = -1;
         fp_kn_min[k] = mn;
         fp_kn_max[k] = mx;
         fp_kn_val[k] = v;
+        if (fp_shm) {
+            int stale = last[k].t != t || last[k].mn != mn || last[k].mx != mx || last[k].core != fp_loaded
+                        || last[k].epoch != epoch;
+            if (!stale && pr && pr->text && (uint32_t)(v - mn) < LBL_MAX) {
+                char now[LBL_LEN];
+                now[0] = 0;
+                pr->text(v, now, LBL_LEN);
+                now[LBL_LEN - 1u] = 0;
+                stale = strcmp(now, (const char *)fp_shm + LBL_OFF + 16u + (uint32_t)k * LBL_KNOB + 16u + LBL_LEN
+                                    + (uint32_t)(v - mn) * LBL_LEN) != 0;
+            }
+            if (stale) {
+                fp_labels_write(k, mn, mx, pr, t == -2 ? fp_core_pnames[fp_loaded] : 0);
+                last[k].t = t;
+                last[k].mn = mn;
+                last[k].mx = mx;
+                last[k].core = fp_loaded;
+                last[k].epoch = epoch;
+            }
+        }
     }
 }
 

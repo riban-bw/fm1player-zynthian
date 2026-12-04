@@ -117,7 +117,8 @@ Notes as keys, Level).
 
 - One instance per process (cores keep their state in C globals). Zynthian runs each chain's plugin in its own process, so
   several chains work, each with its own firmware.
-- Only what the knobs set is exposed (see above), and only as numbers: the parameter's name and value text are not.
+- Only what the knobs set is exposed (see above): its name and value texts reach Zynthian through the widget (the
+  controller is named after the parameter, its values shown as the firmware's text).
 - A firmware may legitimately show an empty screen (ChoralRoot's chord view with nothing held is black).
 - The audio ring keeps about 35 ms ahead, on top of the host's period.
 - The firmware's MIDI output (what the unit sends to a computer) is not forwarded.
